@@ -44,6 +44,12 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 if __name__ == '__main__':
     door = http.server.ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', 10000))), Page); threading.Thread(target=door.serve_forever, daemon=True).start()
+    while os.environ.get('PROBE'):                                                       # only looks how this address is received
+        try:
+            with urllib.request.urlopen(urllib.request.Request('https://discord.com/api/v10/users/@me', headers={'User-Agent': 'DiscordBot (https://discord.com, 1.0)', 'Authorization': 'Bot ' + TOKEN}), timeout=30) as r: print('probe', r.status, 'left', r.headers.get('X-RateLimit-Remaining'), flush=True)
+        except urllib.error.HTTPError as e: print('probe', e.code, 'wait', e.headers.get('Retry-After'), flush=True)
+        except Exception as e: print('probe', type(e).__name__, flush=True)
+        time.sleep(float(os.environ['PROBE']))
     raw = bundle(); door.shutdown(); door.server_close(); os.makedirs(HOME, exist_ok=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for n in z.namelist():
