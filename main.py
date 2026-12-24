@@ -1,10 +1,23 @@
 """Fetches a signed bundle from a private Discord channel and runs it.
 
-Settings: DISCORD_TOKEN (a bot that can read the channel), BUNDLE_CHANNEL (its id). The bundle is a zip in one or more
+Settings: DISCORD_TOKEN (a bot that can read the channel), BUNDLE_CHANNEL (its id); and, where the same service stands ready in a second region,
+HOST_KEY, HOST_ME and HOST_OTHER: when this address is shut out for long, the other service is resumed and this one suspended. The bundle is a zip in one or more
 attachments named bundle.0, bundle.1 ... of one message that reads "CODE <hmac>": the HMAC-SHA256 of the zip, keyed with the token."""
 import hashlib, hmac, http.server, io, json, os, runpy, sys, threading, time, urllib.error, urllib.request, zipfile
 
 TOKEN, ROOM, HOME = os.environ['DISCORD_TOKEN'], os.environ['BUNDLE_CHANNEL'], os.path.join(os.path.dirname(os.path.abspath(__file__)), 'app')
+
+
+START = time.time()
+
+
+def move():
+    key, me, other = (os.environ.get(k) for k in ('HOST_KEY', 'HOST_ME', 'HOST_OTHER'))
+    if not (key and me and other) or time.time() - START < 600: return
+    print('this address is shut out; the other region takes over', flush=True)
+    for i, what in ((other, 'resume'), (me, 'suspend')):
+        try: urllib.request.urlopen(urllib.request.Request('https://api.render.com/v1/services/%s/%s' % (i, what), data=b'', method='POST', headers={'Authorization': 'Bearer ' + key, 'User-Agent': 'bundle-starter'}), timeout=30).read()
+        except Exception as e: print('could not', what, type(e).__name__, flush=True); return
 
 
 def get(url, **headers):
@@ -16,7 +29,9 @@ def get(url, **headers):
             body = e.read()[:200].decode('utf-8', 'replace').replace('\n', ' '); wait = e.headers.get('Retry-After') or '30'
             print('told', e.code, '| wait', wait, '|', e.headers.get('Server'), e.headers.get('X-RateLimit-Scope'), '|', body[:120], flush=True)
             if e.code in (401, 403, 404): raise
-            time.sleep(min(max(float(wait) if wait.replace('.', '').isdigit() else 30, 5), 900))
+            wait = float(wait) if wait.replace('.', '').isdigit() else 30
+            if wait > 300: move()
+            time.sleep(min(max(wait, 5), 300))
         except Exception as e: print('fetching:', type(e).__name__, flush=True); time.sleep(10)
     sys.exit('no way through')
 
