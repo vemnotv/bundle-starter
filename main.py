@@ -2,19 +2,23 @@
 
 Settings: DISCORD_TOKEN (a bot that can read the channel), BUNDLE_CHANNEL (its id). The bundle is a zip in one or more
 attachments named bundle.0, bundle.1 ... of one message that reads "CODE <hmac>": the HMAC-SHA256 of the zip, keyed with the token."""
-import hashlib, hmac, io, json, os, runpy, sys, time, urllib.request, zipfile
+import hashlib, hmac, http.server, io, json, os, runpy, sys, threading, time, urllib.error, urllib.request, zipfile
 
 TOKEN, ROOM, HOME = os.environ['DISCORD_TOKEN'], os.environ['BUNDLE_CHANNEL'], os.path.join(os.path.dirname(os.path.abspath(__file__)), 'app')
 
 
 def get(url, **headers):
-    for turn in range(6):
+    """a page; a host that shares its address with others is sometimes told to wait by the far side, and waits as long as it is told"""
+    for turn in range(40):
         try:
             with urllib.request.urlopen(urllib.request.Request(url, headers={'User-Agent': 'DiscordBot (https://discord.com, 1.0)', **headers}), timeout=60) as a: return a.read()
-        except Exception as e:
-            print('fetching:', type(e).__name__, getattr(e, 'code', ''), flush=True)
-            if turn == 5: raise
-            time.sleep(5 * (turn + 1))
+        except urllib.error.HTTPError as e:
+            body = e.read()[:200].decode('utf-8', 'replace').replace('\n', ' '); wait = e.headers.get('Retry-After') or '30'
+            print('told', e.code, '| wait', wait, '|', e.headers.get('Server'), e.headers.get('X-RateLimit-Scope'), '|', body[:120], flush=True)
+            if e.code in (401, 403, 404): raise
+            time.sleep(min(max(float(wait) if wait.replace('.', '').isdigit() else 30, 5), 900))
+        except Exception as e: print('fetching:', type(e).__name__, flush=True); time.sleep(10)
+    sys.exit('no way through')
 
 
 def bundle():
@@ -32,8 +36,15 @@ def bundle():
     sys.exit('no bundle found')
 
 
+class Page(http.server.BaseHTTPRequestHandler):
+    def do_GET(s): s.send_response(200); s.send_header('Content-Length', '6'); s.end_headers(); s.wfile.write(b'waking')
+    def do_HEAD(s): s.send_response(200); s.end_headers()
+    def log_message(s, *a): pass
+
+
 if __name__ == '__main__':
-    raw = bundle(); os.makedirs(HOME, exist_ok=True)
+    door = http.server.ThreadingHTTPServer(('0.0.0.0', int(os.environ.get('PORT', 10000))), Page); threading.Thread(target=door.serve_forever, daemon=True).start()
+    raw = bundle(); door.shutdown(); door.server_close(); os.makedirs(HOME, exist_ok=True)
     with zipfile.ZipFile(io.BytesIO(raw)) as z:
         for n in z.namelist():
             if not os.path.realpath(os.path.join(HOME, n)).startswith(os.path.realpath(HOME) + os.sep): sys.exit('a path leads out of the bundle')
